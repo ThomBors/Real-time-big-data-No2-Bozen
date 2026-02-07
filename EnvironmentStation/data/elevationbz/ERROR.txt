@@ -1,0 +1,2 @@
+﻿PNG Raster not support REAL32 Data.
+A GeoTiff-File was created for this export.

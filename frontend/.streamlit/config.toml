@@ -1,0 +1,6 @@
+[server]
+port = 8888
+
+[logger]
+level = "info"
+messageFormat = "%(asctime)s [%(threadName)s] (%(levelname).1s) %(message)s"

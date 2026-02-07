@@ -1,0 +1,142 @@
+services:
+
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.3.2
+    container_name: zookeeper
+    ports:
+      - '${PORT_ZOOKEEPER:-2181}:2181'
+    volumes:
+      - zookeeper-data:/var/lib/zookeeper/data
+      - zookeeper-logs:/var/lib/zookeeper/log
+    environment:
+      ZOOKEEPER_CLIENT_PORT: '2181'
+      ZOOKEEPER_LOG4J_ROOT_LOGLEVEL: 'WARN'
+
+  broker:
+    image: confluentinc/cp-kafka:7.3.2
+    container_name: broker
+    depends_on:
+      - zookeeper
+    ports:
+      - '${PORT_BROKER:-29092}:29092'
+    volumes:
+      - broker-data:/var/lib/kafka/data
+    environment:
+      KAFKA_BROKER_ID: '1'
+      KAFKA_ZOOKEEPER_CONNECT: 'zookeeper:2181'
+      KAFKA_LISTENERS: 'INTERNAL://broker:9092,EXTERNAL://broker:29092'
+      KAFKA_ADVERTISED_LISTENERS: 'INTERNAL://broker:9092,EXTERNAL://localhost:${PORT_BROKER:-29092}'
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: 'INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT'
+      KAFKA_INTER_BROKER_LISTENER_NAME: 'INTERNAL'
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: '1' # this and next 3 options set to 1 as we have only one broker
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: '1'
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: '1'
+      KAFKA_CONFLUENT_BALANCER_TOPIC_REPLICATION_FACTOR: '1'
+      KAFKA_LOG4J_ROOT_LOGLEVEL: 'WARN'
+      KAFKA_LOG4J_LOGGERS: "\
+        kafka=WARN,\
+        kafka.controller=WARN,\
+        kafka.log.LogCleaner=WARN,\
+        state.change.logger=WARN,\
+        kafka.producer.async.DefaultEventHandler=WARN"
+
+  kafka-ui:
+    image: provectuslabs/kafka-ui:v0.6.1
+    container_name: kafka-ui
+    ports:
+      - '${PORT_KAFKA_UI:-28080}:8080'
+    depends_on:
+      - zookeeper
+      - broker
+    environment:
+      KAFKA_CLUSTERS_0_NAME: 'EnvStation_bz'
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: 'broker:9092'
+      KAFKA_CLUSTERS_0_ZOOKEEPER: 'zookeeper:2181'
+      LOGGING_LEVEL_ROOT: 'WARN'
+      LOGGING_LEVEL_COM_PROVECTUS: 'WARN'
+
+  producer-env:
+    build: producer
+    image: producer:latest
+    container_name: producer-env
+    profiles:
+      - producer-env
+    entrypoint: ["python3","producer-env.py" ,'--bootstrap-servers', 'broker:9092' ]
+
+  producer-meteo:
+    build: producer
+    image: producer:latest
+    container_name: producer-meteo
+    profiles:
+      - producer-meteo
+    entrypoint: [ "python3","producer-meteo.py",'--bootstrap-servers', 'broker:9092' ]
+  
+  model:
+    build: model
+    image: 'model:latest'
+    container_name: 'model'
+    depends_on:
+      - broker
+    profiles:
+      - model
+    entrypoint: [ 'python3', 'model_training.py','--bootstrap-server', 'broker:9092' ]
+
+
+  spark-master:
+    image: bitnami/spark:3.3.2
+    container_name: spark-master
+    ports:
+      - '${PORT_SPARK_MASTER_UI:-8080}:8080'
+      - '${PORT_SPARK_MASTER:-7077}:7077'
+    volumes:
+      - .:/data
+    environment:
+      SPARK_MODE: 'master'
+
+  spark-worker:
+    image: bitnami/spark:3.3.2
+    container_name: spark-worker
+    depends_on:
+      - spark-master
+    ports:
+      - '${PORT_SPARK_WORKER_UI:-8081}:8081'
+    environment:
+      SPARK_MODE: 'worker'
+      SPARK_MASTER_URL: 'spark://spark-master:7077'
+      #SPARK_WORKER_MEMORY: '2G'
+      #SPARK_WORKER_CORES: '4'
+
+  processor:
+    build: processor
+    image: 'processor:latest'
+    container_name: 'processor'
+    depends_on:
+      - spark-master
+      - broker
+    ports:
+      - '${PORT_PROCESSOR_SPARK_UI:-4040}:4040'
+    profiles:
+      - processor
+    environment:
+      PROCESSOR_MASTER: 'spark://spark-master:7077'
+      PROCESSOR_IMPLEMENTATION: '${PROCESSOR_PYTHON_FILE:-processor.py}'
+      PROCESSOR_ARGS: '--bootstrap-servers broker:9092'
+
+  frontend:
+    build: frontend
+    image: '${COMPOSE_PROJECT_NAME:-lkc}-frontend:latest'
+    container_name: '${COMPOSE_PROJECT_NAME:-lkc}-frontend'
+    depends_on:
+      - broker
+    ports:
+      - '${PORT_FRONTEND:-8888}:8888'
+    command: [ '--', '--bootstrap-servers', 'broker:9092' ]
+
+
+
+
+
+volumes:
+  zookeeper-data:
+  zookeeper-logs:
+  broker-data:
